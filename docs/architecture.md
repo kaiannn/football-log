@@ -128,11 +128,6 @@ graph LR
         yolo_c[data/yolo_convert.py]
     end
 
-    subgraph 实验层
-        tvcalib[experiments/tvcalib_infer.py]
-        roboflow[experiments/roboflow_sports_radar.py]
-    end
-
     run_py --> cli
     run_web --> web
     cli --> runner
@@ -182,4 +177,3 @@ graph LR
 | `app/calibrate_reference.py` | 交互式/文件式标定物拟合 | 独立 CLI 标定工具 |
 | `eval/` | 检测/跟踪/世界坐标评估 + 报告生成 | 独立评估脚本（subprocess 调用） |
 | `data/` | SoccerNet → YOLO 格式转换 | `scripts/prepare_yolo_dataset.py` |
-| `experiments/` | TVCalib / Roboflow Sports 环境搭建 | 外部工具集成脚本 |

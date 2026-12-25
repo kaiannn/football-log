@@ -114,20 +114,31 @@
 git clone https://github.com/kaiannn/football-log.git
 cd football-log
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[deepsort,dev]"
 ```
 
-### 30 秒跑通
+### 下载模型权重
+
+```bash
+# 基础检测模型 yolov8n.pt 会在首次运行时自动下载，无需手动操作。
+# 世界坐标（32 点关键点模型）和专用球检测模型来自 Roboflow Universe，需要免费 API key：
+export ROBOFLOW_API_KEY=你的key
+./scripts/download_models.sh
+```
+
+> 没有 API key 也可以先跑「仅轨迹」管线；脚本会打印世界坐标模型的获取方式。
+
+### 30 秒跑通（仅轨迹，无需额外模型）
 
 ```bash
 # Web UI（推荐，浏览器打开 http://localhost:7860）
 python3 run_web.py
 
-# 或 CLI 批处理
+# 或 CLI 批处理（输出 bbox + track_id + label）
 python3 run.py --video match.mp4 --no-ui --output-format both
 ```
 
-只需要一个视频文件，不需要标定、不需要额外数据集。
+像素轨迹只需要一个视频文件；**世界坐标（米）还需要关键点模型**，见下方「要世界坐标」。
 
 ---
 
@@ -150,6 +161,7 @@ python3 run.py --video match.mp4 --no-ui --output-format both
 <summary><b>要世界坐标（推荐方式：场地关键点模型）</b></summary>
 
 ```bash
+# 先下载关键点模型：ROBOFLOW_API_KEY=你的key ./scripts/download_models.sh
 python3 run.py --video match.mp4 --no-ui \
     --pitch-keypoint-model runs/roboflow/football-pitch-detection.pt \
     --bev-smoothing
@@ -197,6 +209,7 @@ python3 run.py --video match.mp4 --no-ui \
 ```
 
 模型直接输出 Team A / Team B / 裁判 / 球，不需要 K-Means 颜色聚类。
+> 该权重为作者自训练，尚未公开托管；需先按 `scripts/train_module3b.sh` 训练，或等待托管（见「下载模型权重」）。
 
 </details>
 
@@ -241,7 +254,7 @@ python3 run.py --video match.mp4
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--model` | `yolov8n.pt` | YOLO 权重路径 |
-| `--tracker` | `bytetrack` | `bytetrack` / `botsort` / `botsort+reid` / `deepsort` / 自定义 `.yaml` |
+| `--tracker` | `botsort+reid` | `bytetrack` / `botsort` / `botsort+reid` / `deepsort` / 自定义 `.yaml` |
 | `--conf` | `0.3` | 检测置信度阈值 |
 | `--imgsz` | `640` | 推理边长（像素） |
 | `--detect-every-n` | `1` | 每 N 帧检测一次 |
@@ -333,6 +346,8 @@ python3 run.py --video match.mp4 \
     --model runs/module1_v1/weights/best.pt \
     --player-class-id 0 --ball-class-id 1 --referee-class-id 2
 ```
+
+> 该权重为作者自训练，尚未公开托管；需先按 `scripts/train_module1.sh` 训练，或等待托管。
 
 ### Module 2 — DeepSORT + Re-ID
 
@@ -457,8 +472,7 @@ scripts/
 ├── train_module1.sh           # Module 1 训练
 ├── train_module3b.sh          # Module 3B 训练
 └── prepare_yolo_dataset.py    # 数据集准备
-tests/                         # 223 个单元测试
-experiments/                   # TVCalib / Roboflow 实验
+tests/                         # 单元测试 + 端到端测试
 ```
 
 ---
@@ -466,14 +480,29 @@ experiments/                   # TVCalib / Roboflow 实验
 ## 测试
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -e ".[dev]"
 pytest tests/ -v
-
-# 223 passed
 ```
 
-覆盖核心算法（单应变换、卡尔曼滤波、分队聚类、坐标标定、数据导出）。
+覆盖核心算法（单应变换、卡尔曼滤波、分队聚类、坐标标定、数据导出）与
+一条端到端流水线（`tests/test_pipeline_e2e.py`：合成视频 → 轨迹输出）。
 CI 在 Python 3.10 + 3.12 上自动运行。
+
+---
+
+## 已知局限
+
+诚实说明当前版本的能力边界，避免误用：
+
+- **世界坐标依赖关键点模型**：`--pitch-keypoint-model` 需要 Roboflow 权重，
+  且对低分辨率（<720p）、特写、回放混剪的转播镜头检测率明显下降。
+- **轨迹碎片化**：真实转播下约 3–5 倍碎片化（遮挡、跨镜头、回放导致 ID 分裂），
+  正在用 Re-ID 改善。
+- **球检测率**：通用模型约 12%，专用模型约 45%，6-class 模型 ball mAP 仅 0.277。
+- **分队**：HSV K-Means 在撞色 / 低饱和球衣下失效，可用 `--team-colors` 手动指定
+  或 `--team-class-model` 6-class 模型规避。
+- **单相机**：不支持多机位融合；CPU 下约 10–15fps，无 GPU/TensorRT 优化。
+- **号码识别（球衣 OCR）未实现**，仅为规划项。
 
 ---
 
