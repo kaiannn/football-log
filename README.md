@@ -4,12 +4,14 @@
 
 **视频进，数据出 —— 把足球比赛视频变成可分析的结构化轨迹**
 
+[**English**](README.en.md) · 中文
+
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/kaiannn/football-log/ci.yml?style=flat-square&label=CI)](https://github.com/kaiannn/football-log/actions)
-[![Tests](https://img.shields.io/badge/tests-223-2EA44F?style=flat-square)](#-测试)
+[![Tests](https://img.shields.io/badge/tests-225-2EA44F?style=flat-square)](#测试)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
-[快速开始](#-快速开始) · [工作流程](#-工作流程) · [使用方法](#-使用方法) · [研究模块](#-研究模块) · [插件系统](#-插件系统)
+[快速开始](#快速开始) · [工作流程](#工作流程) · [使用方法](#使用方法) · [研究模块](#研究模块) · [插件系统](#插件系统)
 
 </div>
 
@@ -425,7 +427,7 @@ pipeline.run()
 |---|---|---|
 | `Detector` | YOLO + ByteTrack | RT-DETR、DINO、自定义检测器 |
 | `TeamClassifierProto` | HSV K-Means | Re-ID、球衣号码识别 |
-| `PitchEstimator` | OpenCV HSV+Hough | 学习型场地分割 |
+| `PitchEstimator` | —（无默认实现） | 学习型场地分割 |
 | `WorldProjector` | Homography / 针孔 | TVCalib 等 |
 | `BallDetectorProto` | Roboflow 球模型 | 专用小目标模型 |
 | `PitchCalibratorProto` | 32 点关键点模型 | TVCalib、SoccerNet 标定 |
@@ -457,7 +459,6 @@ football_log/
 │   ├── track_filter.py        # BEV 卡尔曼平滑
 │   └── pinhole_ground.py      # 针孔相机标定
 ├── pitch/
-│   ├── field_estimator.py     # 草地/场线/四边形检测
 │   └── observation.py         # 场地观测数据
 ├── io/
 │   └── export.py              # JSONL/CSV 导出
@@ -471,6 +472,7 @@ football_log/
 scripts/
 ├── train_module1.sh           # Module 1 训练
 ├── train_module3b.sh          # Module 3B 训练
+├── download_models.sh         # 模型权重下载
 └── prepare_yolo_dataset.py    # 数据集准备
 tests/                         # 单元测试 + 端到端测试
 ```
