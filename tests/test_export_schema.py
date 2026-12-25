@@ -18,6 +18,7 @@ from football_log.protocols import Detection
 
 EXPECTED_FIELDS = [
     "frame_idx",
+    "shot_id",
     "timestamp_sec",
     "track_id",
     "label",

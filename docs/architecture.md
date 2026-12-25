@@ -84,6 +84,7 @@ graph LR
         pose[vision/pose.py<br/>PoseEstimator]
         pkd[vision/pitch_keypoint_detector.py<br/>PitchKeypointDetector]
         ball[vision/ball_detector.py<br/>BallDetector]
+        shot[vision/shot_detector.py<br/>ShotDetector]
         reg[vision/tracker_registry.py<br/>resolve_tracker]
         reid[vision/reid.py<br/>ReIDExtractor Protocol]
     end
@@ -143,6 +144,7 @@ graph LR
     runner --> tc_kp
     runner --> pkd
     runner --> ball
+    runner --> shot
     runner --> homo
     runner --> pinhole
     runner --> auto_cal

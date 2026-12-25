@@ -109,7 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=False,
         help="启用 BEV (世界坐标) 卡尔曼平滑：每条 track 在米制坐标下做常速度卡尔曼滤波，"
-        "降低跳跃/遮挡导致的米级跳变；仅在已配置 --homography 或 --camera-calib 时生效。"
+        "降低跳跃/遮挡导致的米级跳变；需配合世界坐标来源（--homography / --camera-calib "
+        "或 --pitch-keypoint-model）。"
         "输出额外 world_x_m_smoothed / world_y_m_smoothed 列。",
     )
     p.add_argument(

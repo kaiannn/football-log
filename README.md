@@ -6,7 +6,7 @@
 
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/kaiannn/football-log/ci.yml?style=flat-square&label=CI)](https://github.com/kaiannn/football-log/actions)
-[![Tests](https://img.shields.io/badge/tests-226-2EA44F?style=flat-square)](#-测试)
+[![Tests](https://img.shields.io/badge/tests-223-2EA44F?style=flat-square)](#-测试)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
 [快速开始](#-快速开始) · [工作流程](#-工作流程) · [使用方法](#-使用方法) · [研究模块](#-研究模块) · [插件系统](#-插件系统)
@@ -17,16 +17,16 @@
 
 ## 它做什么？
 
-给你一段足球比赛视频，它输出每帧每个球员/球/裁判的 **位置、队伍标签、跟踪 ID、世界坐标**。
+给你一段足球比赛视频，它输出每帧每个球员/球/裁判的 **位置、队伍标签、跟踪 ID、世界坐标、镜头 ID（shot_id）**。
 格式是标准 JSONL/CSV，直接用 Pandas、DuckDB 或任何 BI 工具继续分析。
 
 ```
 输入: match.mp4
 输出: match_tracks.jsonl
 
-{"frame_idx": 120, "id": 7, "label": "Team A", "bbox": [830,420,45,90], "world_x_m": 34.2, "world_y_m": 51.8}
-{"frame_idx": 120, "id": 12, "label": "Team B", "bbox": [1200,380,42,88], "world_x_m": 71.5, "world_y_m": 22.1}
-{"frame_idx": 120, "id": -1, "label": "Ball", "bbox": [955,410,12,12], "world_x_m": 52.4, "world_y_m": 34.0}
+{"frame_idx": 120, "shot_id": 3, "timestamp_sec": 4.0, "track_id": 7, "label": "Team A", "x": 830, "y": 420, "w": 45, "h": 90, "conf": 0.87, "world_x_m": 34.2, "world_y_m": 51.8}
+{"frame_idx": 120, "shot_id": 3, "timestamp_sec": 4.0, "track_id": 12, "label": "Team B", "x": 1200, "y": 380, "w": 42, "h": 88, "conf": 0.85, "world_x_m": 71.5, "world_y_m": 22.1}
+{"frame_idx": 120, "shot_id": 3, "timestamp_sec": 4.0, "track_id": -1, "label": "Ball", "x": 955, "y": 410, "w": 12, "h": 12, "conf": 0.62, "world_x_m": 52.4, "world_y_m": 34.0}
 ...
 ```
 
@@ -86,6 +86,10 @@
 │   可选：标注叠加视频 + 雷达俯视图                                │
 └───────────────────────────────────────────────────────────────────┘
 ```
+
+**镜头切换检测**（硬切）内置在第一步：用相邻帧 HSV 直方图距离检测镜头切换，
+切镜时自动重置跟踪器与标定、丢弃上一镜头的过期单应矩阵，避免不同镜头互相污染，
+并在输出中按 `shot_id` 分段。
 
 ### 输入要求
 
@@ -293,12 +297,13 @@ python3 run.py --video match.mp4
 默认输出到 `outputs/<视频名>_tracks.jsonl|csv` 与 `<视频名>_tracks.meta.json`。
 
 ```jsonl
-{"frame_idx": 120, "timestamp_sec": 4.0, "track_id": 3, "label": "Team A", "x": 342, "y": 188, "w": 48, "h": 112, "conf": 0.87, "world_x_m": 23.4, "world_y_m": 51.2}
+{"frame_idx": 120, "shot_id": 3, "timestamp_sec": 4.0, "track_id": 3, "label": "Team A", "x": 342, "y": 188, "w": 48, "h": 112, "conf": 0.87, "world_x_m": 23.4, "world_y_m": 51.2}
 ```
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `frame_idx` | int | 帧序号 |
+| `shot_id` | int | 镜头分段 ID（检测到镜头切换时 +1） |
 | `timestamp_sec` | float | 时间戳（秒） |
 | `track_id` | int | 跟踪 ID（球为 -1） |
 | `label` | str | `Team A` / `Team B` / `Ball` / `Referee` / `Player` |
@@ -429,7 +434,8 @@ football_log/
 │   ├── label_utils.py         # 共享标签工具
 │   ├── ball_detector.py       # 专用球检测
 │   ├── pitch_keypoint_detector.py   # 场地关键点检测
-│   └── pose.py                # 姿态估计
+│   ├── pose.py                # 姿态估计
+│   └── shot_detector.py       # 镜头切换（硬切）检测
 ├── world/
 │   ├── homography.py          # 单应变换
 │   ├── auto_calibration.py    # 逐帧自动标定
@@ -451,7 +457,7 @@ scripts/
 ├── train_module1.sh           # Module 1 训练
 ├── train_module3b.sh          # Module 3B 训练
 └── prepare_yolo_dataset.py    # 数据集准备
-tests/                         # 226 个单元测试
+tests/                         # 223 个单元测试
 experiments/                   # TVCalib / Roboflow 实验
 ```
 
@@ -463,7 +469,7 @@ experiments/                   # TVCalib / Roboflow 实验
 pip install -r requirements-dev.txt
 pytest tests/ -v
 
-# 226 passed
+# 223 passed
 ```
 
 覆盖核心算法（单应变换、卡尔曼滤波、分队聚类、坐标标定、数据导出）。

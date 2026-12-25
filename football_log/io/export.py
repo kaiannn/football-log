@@ -45,6 +45,7 @@ class TrackingDataWriter:
 
         self._fieldnames = [
             "frame_idx",
+            "shot_id",
             "timestamp_sec",
             "track_id",
             "label",
@@ -93,6 +94,7 @@ class TrackingDataWriter:
         wy_s = obj.get("world_y_m_smoothed")
         row = {
             "frame_idx": int(frame_idx),
+            "shot_id": int(obj.get("shot_id", -1)),
             "timestamp_sec": timestamp_sec,
             "track_id": int(obj.get("track_id", obj.get("id", -1))),
             "label": obj.get("label", ""),

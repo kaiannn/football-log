@@ -79,6 +79,14 @@ class YoloByteTrackTracker(BaseDetector):
             ))
         return results
 
+    def reset(self) -> None:
+        """重置内部跟踪器状态（用于镜头切换时丢弃旧轨迹）。"""
+        trackers = getattr(getattr(self.model, "predictor", None), "trackers", None)
+        if trackers:
+            for t in trackers:
+                if hasattr(t, "reset"):
+                    t.reset()
+
     # ------ 内部方法 ------
 
     def _track_raw(self, frame: np.ndarray) -> List[dict]:

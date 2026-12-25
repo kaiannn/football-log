@@ -38,6 +38,7 @@ from football_log.ui.radar import RadarRenderer
 from football_log.vision.team_classifier import TeamClassifier
 from football_log.vision.team_classifier_keypoint import KeypointTeamClassifier
 from football_log.vision.tracker import YoloByteTrackTracker
+from football_log.vision.shot_detector import ShotDetector
 from football_log.world.auto_calibration import (
     AutoCalibrationProjector,
     HomographySequenceSource,
@@ -255,8 +256,10 @@ class VideoTrackerPipeline:
         self._last_pitch_obs: Optional[PitchObservation] = None
         self._keypoint_every_n = max(1, int(cfg.keypoint_every_n))
 
-        # BEV Kalman smoothing — only useful if a projector is set.
-        self.bev_smoothing = bool(cfg.bev_smoothing) and self._projector is not None
+        # BEV Kalman smoothing — useful with any world-coordinate source:
+        # an explicit projector OR the pitch-keypoint model (per-frame H).
+        world_on = self._projector is not None or bool(cfg.pitch_keypoint_model)
+        self.bev_smoothing = bool(cfg.bev_smoothing) and world_on
         self._track_filter: Optional[TrackFilter] = (
             TrackFilter(fps=self.fps) if self.bev_smoothing else None
         )
@@ -268,7 +271,6 @@ class VideoTrackerPipeline:
         else:
             stem = os.path.splitext(os.path.basename(self.video_path))[0]
 
-        world_on = self._projector is not None
         extra_meta = {
             "pitch_length_m": self.pitch.length_m,
             "pitch_width_m": self.pitch.width_m,
@@ -276,6 +278,7 @@ class VideoTrackerPipeline:
             "camera_calib_path": cfg.camera_calib_path,
             "auto_calibration_keyframes": cfg.auto_calibration_keyframes,
             "homography_sequence_path": cfg.homography_sequence_path,
+            "pitch_keypoint_model": cfg.pitch_keypoint_model,
             "world_coords_enabled": world_on,
             "auto_calibration_enabled": hasattr(self._projector, "prepare_for_frame"),
             "player_class_ids": list(cfg.player_class_ids) if cfg.player_class_ids else [0],
@@ -310,7 +313,12 @@ class VideoTrackerPipeline:
         self._pitch_kp_detector = None
         if cfg.pitch_keypoint_model:
             from football_log.vision.pitch_keypoint_detector import PitchKeypointDetector
-            self._pitch_kp_detector = PitchKeypointDetector(cfg.pitch_keypoint_model, imgsz=cfg.imgsz)
+            self._pitch_kp_detector = PitchKeypointDetector(
+                cfg.pitch_keypoint_model,
+                imgsz=cfg.imgsz,
+                length_m=self.pitch.length_m,
+                width_m=self.pitch.width_m,
+            )
             logger.info("Pitch keypoint model → %s", cfg.pitch_keypoint_model)
 
         # Dedicated ball detector
@@ -320,9 +328,16 @@ class VideoTrackerPipeline:
             self._ball_detector = BallDetector(cfg.ball_model, conf=cfg.conf, imgsz=cfg.imgsz, slicer=cfg.ball_slicer)
             logger.info("Ball detection model → %s%s", cfg.ball_model, " (slicer)" if cfg.ball_slicer else "")
 
-        # Shared H from keypoint model (smoothed via EMA, normalised H[2,2]=1).
+        # 镜头切换检测（约 1ms/帧）——切镜时重置跟踪器并丢弃过期单应，
+        # 避免不同镜头之间互相污染。
+        self._shot_detector = ShotDetector()
+        self._shot_id = 0
+
+        # Shared H from the pitch keypoint model (per-frame, no matrix EMA —
+        # see iter_frames). Held until a new valid H replaces it or it goes stale.
         self._kp_H: Optional[np.ndarray] = None
-        self._kp_smoother = HomographySmoother(alpha=0.3)
+        self._kp_H_misses = 0
+        self._last_kp_frame = -self._keypoint_every_n
         self._stop_requested = False
 
         # Per-component timing accumulators (seconds).
@@ -395,6 +410,17 @@ class VideoTrackerPipeline:
             if not ret:
                 break
 
+            # 镜头切换检测：切镜时重置跟踪器与标定，避免跨镜头复用旧状态。
+            if self._shot_detector.update(frame):
+                self._shot_id += 1
+                logger.info("镜头切换 → shot %d @ frame %d", self._shot_id, self.frame_idx)
+                reset = getattr(self._detector, "reset", None)
+                if reset is not None:
+                    reset()
+                self._kp_H = None
+                self._kp_H_misses = 0
+                self.last_tracked_detections = []
+
             should_detect = (self.frame_idx % self.detect_every_n == 0) or not self.last_tracked_detections
             if should_detect:
                 prepare = getattr(self.team_classifier, "update_pose_for_frame", None)
@@ -412,13 +438,24 @@ class VideoTrackerPipeline:
             detections = list(self.last_tracked_detections)
 
             # Pitch keypoint model: produces a homography for world coords and radar.
-            if self._pitch_kp_detector is not None:
-                if self.frame_idx % self._keypoint_every_n == 0 or self._kp_H is None:
-                    _t0 = _t()
-                    H_new, _, _ = self._pitch_kp_detector.detect(frame)
-                    if H_new is not None:
-                        self._kp_H = self._kp_smoother.smooth(H_new)
-                    self._timing["keypoint"] += _t() - _t0
+            if self._pitch_kp_detector is not None and (
+                self.frame_idx - self._last_kp_frame >= self._keypoint_every_n
+            ):
+                self._last_kp_frame = self.frame_idx
+                _t0 = _t()
+                H_new, _, _ = self._pitch_kp_detector.detect(frame)
+                if H_new is not None:
+                    # 直接用当前帧 H（不再对矩阵做 EMA——矩阵空间内的线性插值
+                    # 在透视变换下不成立，会把两张合法 H 混成退化矩阵）。
+                    # 位置抖动交给下游 BEV Kalman 处理。
+                    self._kp_H = H_new
+                    self._kp_H_misses = 0
+                else:
+                    # 连续失败则丢弃过期 H —— 镜头可能已切换或摇走。
+                    self._kp_H_misses += 1
+                    if self._kp_H_misses >= 3:
+                        self._kp_H = None
+                self._timing["keypoint"] += _t() - _t0
 
             # Dedicated ball detector
             if self._ball_detector is not None and should_detect:
@@ -504,6 +541,8 @@ class VideoTrackerPipeline:
             self._timing["kalman"] += _t() - _t0
 
             _t0 = _t()
+            for det in detections:
+                det.extra["shot_id"] = self._shot_id
             self.data_writer.write_frame(self.frame_idx, detections)
             self._timing["export"] += _t() - _t0
 
