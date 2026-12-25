@@ -1,5 +1,16 @@
-"""BEV radar — matplotlib vector rendering for crisp output at any resolution."""
+"""BEV radar — matplotlib vector pitch + OpenCV markers with motion trails.
 
+Rendering order (back → front):
+  1. vector pitch (matplotlib, cached)
+  2. player/referee motion trails (tapered "comet" tails)
+  3. ball trail
+  4. player markers (white ring + shadow) + ID badges
+  5. ball marker + legend
+"""
+
+from __future__ import annotations
+
+from collections import deque
 from io import BytesIO
 from typing import Dict, List, Optional, Tuple
 
@@ -41,21 +52,28 @@ _GOAL_DEPTH = 3.5
 _GOAL_HALF_W = 3.66
 
 # Colours
-_C_GRASS_DARK = "#1a5c1a"
-_C_GRASS_LIGHT = "#237823"
-_C_LINE = "#d8d8d8"
-_C_GOAL = "#aaaaaa"
+_C_GRASS_DARK = "#1d5f1d"
+_C_GRASS_LIGHT = "#257425"
+_C_LINE = "#e2e2e2"
+_C_GOAL = "#b6b6b6"
 _C_BORDER = "#0f3710"
 
+# Marker colours (BGR)
 _DOT_COLORS: Dict[str, Tuple[int, int, int]] = {
-    "Team A":  (64,  64, 224),   # BGR
-    "Team B":  (224, 144,  48),
-    "Ball":    (255, 255, 255),
-    "Referee": (0,  200, 255),
-    "Player":  (160, 160, 160),
+    "Team A":  (70, 57, 230),   # vivid red
+    "Team B":  (224, 128, 41),  # vivid blue
+    "Ball":    (0, 210, 255),   # yellow
+    "Referee": (0, 165, 255),   # orange
+    "Player":  (150, 150, 150),
 }
-_DOT_R = 0.9  # metres, visual radius on pitch
-_BALL_R = 0.5
+_DOT_R = 0.9   # metres, visual radius on pitch
+_BALL_R = 0.55
+
+# Motion trails
+_TRAIL_LEN = 22          # frames of history per player
+_BALL_TRAIL_LEN = 8
+_TRAIL_CASING = (24, 24, 24)
+_STALE_FRAMES = 40       # evict tracks not seen for this many frames
 
 
 def _world_to_fig(wx: float, wy: float) -> Tuple[float, float]:
@@ -72,6 +90,11 @@ def _dot_color(label: str) -> Tuple[int, int, int]:
         if key in label:
             return col
     return _DOT_COLORS["Player"]
+
+
+def _dim(color: Tuple[int, int, int], f: float) -> Tuple[int, int, int]:
+    """Return a dimmed version of a BGR colour (for trail tails)."""
+    return tuple(int(c * f) for c in color)
 
 
 def _draw_pitch(ax: plt.Axes) -> None:
@@ -179,6 +202,12 @@ class RadarRenderer:
         self._pw = _CANVAS_W - 2 * self._pad_x
         self._ph = _CANVAS_H - 2 * self._pad_y
 
+        # Motion-trail state
+        self._trails: Dict[int, deque] = {}
+        self._ball_trail: deque = deque(maxlen=_BALL_TRAIL_LEN)
+        self._last_seen: Dict[int, int] = {}
+        self._frame = 0
+
     def _get_blank(self) -> np.ndarray:
         if self._blank is None:
             fig, ax = plt.subplots(1, 1, figsize=(_CANVAS_W / 100, _CANVAS_H / 100), dpi=100)
@@ -186,6 +215,12 @@ class RadarRenderer:
             self._blank = _fig_to_bgr(fig)
             plt.close(fig)
         return self._blank.copy()
+
+    def reset(self) -> None:
+        """Clear motion trails (call on shot cut so stale tracks don't streak)."""
+        self._trails.clear()
+        self._ball_trail.clear()
+        self._last_seen.clear()
 
     def set_homography(self, H_pixel_to_world: np.ndarray) -> None:
         src = np.array([
@@ -226,6 +261,38 @@ class RadarRenderer:
         out = cv2.perspectiveTransform(pt, self._H_canvas)
         return int(out[0, 0, 0]), int(out[0, 0, 1])
 
+    # ------------------------------------------------------------------
+    # Drawing helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _draw_trail(canvas: np.ndarray, pts: List[Tuple[int, int]],
+                    color: Tuple[int, int, int], max_r: int) -> None:
+        """Tapered comet tail: circles growing toward the head (last point)."""
+        n = len(pts)
+        if n < 2:
+            return
+        for i, (x, y) in enumerate(pts):
+            f = (i + 1) / n
+            r = max(1, int(max_r * f))
+            cv2.circle(canvas, (x, y), r + 1, _TRAIL_CASING, -1, cv2.LINE_AA)
+            cv2.circle(canvas, (x, y), r, color, -1, cv2.LINE_AA)
+
+    @staticmethod
+    def _draw_marker(canvas: np.ndarray, rx: int, ry: int, r_px: int,
+                     color: Tuple[int, int, int]) -> None:
+        """Player marker: drop shadow + white ring + team fill."""
+        cv2.circle(canvas, (rx + 2, ry + 2), r_px + 1, (0, 0, 0), -1, cv2.LINE_AA)
+        cv2.circle(canvas, (rx, ry), r_px + 2, (255, 255, 255), -1, cv2.LINE_AA)
+        cv2.circle(canvas, (rx, ry), r_px, color, -1, cv2.LINE_AA)
+
+    @staticmethod
+    def _draw_ball(canvas: np.ndarray, rx: int, ry: int, r_px: int) -> None:
+        """Ball marker: glow + dark ring + bright core."""
+        cv2.circle(canvas, (rx, ry), r_px + 4, (0, 0, 0), 2, cv2.LINE_AA)
+        cv2.circle(canvas, (rx, ry), r_px + 1, (40, 40, 40), -1, cv2.LINE_AA)
+        cv2.circle(canvas, (rx, ry), max(1, r_px - 1), (0, 235, 255), -1, cv2.LINE_AA)
+
+    # ------------------------------------------------------------------
     def render(
         self,
         detections: List[Dict],
@@ -239,7 +306,11 @@ class RadarRenderer:
             self._update_homography(field_quad_xy)
 
         pad_x, pad_y, pw, ph = self._pad_x, self._pad_y, self._pw, self._ph
+        px_per_m = pw / self.pitch_length_m
+        self._frame += 1
 
+        # --- resolve each detection to a canvas position first ---
+        resolved = []  # (label, track_id, is_ball, rx, ry, color, r_px)
         for obj in detections:
             label = obj.get("label", "Player")
             color_bgr = _dot_color(label)
@@ -266,34 +337,55 @@ class RadarRenderer:
                 continue
 
             r = _BALL_R if is_ball else _DOT_R
-            px_per_m = pw / self.pitch_length_m
             r_px = max(4, int(r * px_per_m))
+            resolved.append((label, obj.get("track_id", obj.get("id", -1)),
+                             is_ball, rx, ry, color_bgr, r_px))
 
-            # Shadow
-            cv2.circle(canvas, (rx + 2, ry + 2), r_px + 2, (0, 0, 0), -1, cv2.LINE_AA)
-            # Outer ring
-            cv2.circle(canvas, (rx, ry), r_px + 2, (20, 20, 20), -1, cv2.LINE_AA)
-            # Fill
-            cv2.circle(canvas, (rx, ry), r_px, color_bgr, -1, cv2.LINE_AA)
-            # Highlight
-            if not is_ball:
-                hi_r = max(2, r_px - 4)
-                cv2.circle(canvas, (rx - 2, ry - 2), hi_r, (255, 255, 255), 1, cv2.LINE_AA)
+        # --- update trail state ---
+        seen_tracks = set()
+        for label, tid, is_ball, rx, ry, color, r_px in resolved:
+            if is_ball:
+                self._ball_trail.append((rx, ry))
+            else:
+                tr = self._trails.setdefault(int(tid), deque(maxlen=_TRAIL_LEN))
+                tr.append((rx, ry))
+                self._last_seen[int(tid)] = self._frame
+                seen_tracks.add(int(tid))
 
-            # ID label
-            if not is_ball:
-                tid = str(obj.get("track_id", obj.get("id", "")))
+        # --- draw player trails (behind markers) ---
+        for tid, pts in self._trails.items():
+            color = self._track_color(tid, resolved)
+            self._draw_trail(canvas, list(pts), _dim(color, 0.55), 6)
+
+        # --- draw ball trail ---
+        if len(self._ball_trail) >= 2:
+            self._draw_trail(canvas, list(self._ball_trail), (0, 160, 255), 4)
+
+        # --- draw markers ---
+        for label, tid, is_ball, rx, ry, color, r_px in resolved:
+            if is_ball:
+                self._draw_ball(canvas, rx, ry, max(4, int(0.55 * px_per_m)))
+            else:
+                self._draw_marker(canvas, rx, ry, r_px, color)
+                # ID badge
+                tid_str = str(tid)
                 font = cv2.FONT_HERSHEY_SIMPLEX
-                fscale, fthick = 0.38, 1
-                (tw, th), _ = cv2.getTextSize(tid, font, fscale, fthick)
+                fscale, fthick = 0.36, 1
+                (tw, th), _ = cv2.getTextSize(tid_str, font, fscale, fthick)
                 tx = rx - tw // 2
-                ty = ry - r_px - 5
-                cv2.rectangle(canvas, (tx - 2, ty - th - 2), (tx + tw + 2, ty + 2),
+                ty = ry - r_px - 7
+                cv2.rectangle(canvas, (tx - 3, ty - th - 3), (tx + tw + 3, ty + 3),
                               (20, 20, 20), -1, cv2.LINE_AA)
-                cv2.putText(canvas, tid, (tx, ty), font, fscale,
-                            (240, 240, 240), fthick, cv2.LINE_AA)
+                cv2.putText(canvas, tid_str, (tx, ty), font, fscale,
+                            (245, 245, 245), fthick, cv2.LINE_AA)
 
-        # Legend
+        # --- evict stale tracks ---
+        for tid in list(self._trails.keys()):
+            if self._frame - self._last_seen.get(tid, 0) > _STALE_FRAMES:
+                del self._trails[tid]
+                self._last_seen.pop(tid, None)
+
+        # --- legend ---
         leg_y = int(_LEGEND_Y0 * _CANVAS_H) + 10
         entries = [("Team A", _DOT_COLORS["Team A"]), ("Team B", _DOT_COLORS["Team B"]),
                    ("Referee", _DOT_COLORS["Referee"]), ("Ball", _DOT_COLORS["Ball"])]
@@ -307,3 +399,10 @@ class RadarRenderer:
             lx += tw + 38
 
         return canvas
+
+    def _track_color(self, tid: int, resolved: List[Tuple]) -> Tuple[int, int, int]:
+        """Colour a trail by the track's most recent label colour."""
+        for label, t, is_ball, rx, ry, color, r_px in resolved:
+            if t == tid and not is_ball:
+                return color
+        return _DOT_COLORS["Player"]

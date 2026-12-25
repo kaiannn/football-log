@@ -420,6 +420,8 @@ class VideoTrackerPipeline:
                 self._kp_H = None
                 self._kp_H_misses = 0
                 self.last_tracked_detections = []
+                if self._radar_renderer is not None:
+                    self._radar_renderer.reset()
 
             should_detect = (self.frame_idx % self.detect_every_n == 0) or not self.last_tracked_detections
             if should_detect:
