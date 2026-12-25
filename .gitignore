@@ -23,6 +23,9 @@ eval_config.yaml
 # Ultralytics / weights (optional: remove next line if you want to commit .pt)
 *.pt
 
+# Demo assets: keep the GIF, ignore the large intermediate videos
+assets/*.mp4
+
 # Python tooling
 .pytest_cache/
 .mypy_cache/

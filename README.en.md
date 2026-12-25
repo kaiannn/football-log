@@ -23,6 +23,10 @@ Give it a football match video and it outputs, for every player / ball / referee
 **position, team label, tracking ID, world coordinates, and shot ID (`shot_id`)**.
 The format is standard JSONL/CSV — keep analyzing with Pandas, DuckDB, or any BI tool.
 
+![demo](assets/demo.gif)
+
+*Left: annotated overlay · Right: radar (bird's-eye) view*
+
 ```
 Input:  match.mp4
 Output: match_tracks.jsonl
@@ -128,15 +132,16 @@ pip install -e ".[deepsort,dev]"
 ### Download model weights
 
 ```bash
-# The base detector yolov8n.pt is auto-downloaded on first run — no action needed.
-# World coordinates (32-pt keypoint model) and the dedicated ball model come from
-# Roboflow Universe and require a free API key:
-export ROBOFLOW_API_KEY=your_key
 ./scripts/download_models.sh
 ```
 
-> Without an API key you can still run the tracks-only pipeline; the script prints
-> how to obtain the world-coordinate models.
+- Fine-tuned Module 1/3B weights: from GitHub Releases (MIT), no key needed.
+- Roboflow 32-pt keypoint / dedicated ball models: from Releases when available, otherwise
+  the script guides you through the free Roboflow API-key fallback.
+- Base detector `yolov8n.pt`: auto-downloaded on first run.
+
+> License: the Roboflow keypoint & ball models are AGPL-3.0; the fine-tuned Module 1/3B
+> weights are MIT.
 
 ### 30-second run (tracks only, no extra models)
 
@@ -172,7 +177,7 @@ Outputs bbox, label, track_id, and conf for every target in every frame. No cali
 <summary><b>World coordinates (recommended: pitch keypoint model)</b></summary>
 
 ```bash
-# Download the keypoint model first: ROBOFLOW_API_KEY=your_key ./scripts/download_models.sh
+# Download the keypoint model first: ./scripts/download_models.sh
 python3 run.py --video match.mp4 --no-ui \
     --pitch-keypoint-model runs/roboflow/football-pitch-detection.pt \
     --bev-smoothing
@@ -222,8 +227,8 @@ python3 run.py --video match.mp4 --no-ui \
 ```
 
 The model emits Team A / Team B / referee / ball directly — no K-Means color clustering.
-> These are the author's fine-tuned weights and are not yet publicly hosted; train them
-> via `scripts/train_module3b.sh` or wait for hosting (see "Download model weights").
+> These are the author's fine-tuned weights, downloaded from GitHub Releases by
+> `./scripts/download_models.sh`.
 
 </details>
 
@@ -361,8 +366,8 @@ python3 run.py --video match.mp4 \
     --player-class-id 0 --ball-class-id 1 --referee-class-id 2
 ```
 
-> These are the author's fine-tuned weights and are not yet publicly hosted; train them
-> via `scripts/train_module1.sh` or wait for hosting.
+> These are the author's fine-tuned weights, downloaded from GitHub Releases by
+> `./scripts/download_models.sh`.
 
 ### Module 2 — DeepSORT + Re-ID
 
@@ -484,10 +489,12 @@ football_log/
 ├── data/                      # dataset conversion utilities
 └── eval/                      # detection/tracking/projection evaluation
 scripts/
-├── train_module1.sh           # Module 1 training
-├── train_module3b.sh          # Module 3B training
-├── download_models.sh         # model weight download
-└── prepare_yolo_dataset.py    # dataset preparation
+├── train_module1.sh                # Module 1 training
+├── train_module3b.sh               # Module 3B training
+├── download_models.sh              # model weight download
+├── download_soccernet_tracking.sh  # SoccerNet Tracking data download
+├── make_demo_gif.sh                # demo GIF generation
+└── prepare_yolo_dataset.py         # dataset preparation
 tests/                         # unit + end-to-end tests
 ```
 

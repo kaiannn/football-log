@@ -22,6 +22,10 @@
 给你一段足球比赛视频，它输出每帧每个球员/球/裁判的 **位置、队伍标签、跟踪 ID、世界坐标、镜头 ID（shot_id）**。
 格式是标准 JSONL/CSV，直接用 Pandas、DuckDB 或任何 BI 工具继续分析。
 
+![demo](assets/demo.gif)
+
+*左：标注叠加 · 右：雷达俯视图*
+
 ```
 输入: match.mp4
 输出: match_tracks.jsonl
@@ -122,13 +126,14 @@ pip install -e ".[deepsort,dev]"
 ### 下载模型权重
 
 ```bash
-# 基础检测模型 yolov8n.pt 会在首次运行时自动下载，无需手动操作。
-# 世界坐标（32 点关键点模型）和专用球检测模型来自 Roboflow Universe，需要免费 API key：
-export ROBOFLOW_API_KEY=你的key
 ./scripts/download_models.sh
 ```
 
-> 没有 API key 也可以先跑「仅轨迹」管线；脚本会打印世界坐标模型的获取方式。
+- 自训练 Module 1/3B 权重：从 GitHub Releases 下载（MIT），无需 key。
+- Roboflow 32 点关键点 / 专用球模型：优先从 Releases 下载，失败则脚本引导用免费 API key 获取。
+- 基础检测 `yolov8n.pt`：首次运行自动下载。
+
+> 许可：Roboflow 关键点与球模型为 AGPL-3.0；自训练 Module 1/3B 为 MIT。
 
 ### 30 秒跑通（仅轨迹，无需额外模型）
 
@@ -163,7 +168,7 @@ python3 run.py --video match.mp4 --no-ui --output-format both
 <summary><b>要世界坐标（推荐方式：场地关键点模型）</b></summary>
 
 ```bash
-# 先下载关键点模型：ROBOFLOW_API_KEY=你的key ./scripts/download_models.sh
+# 先下载关键点模型：./scripts/download_models.sh
 python3 run.py --video match.mp4 --no-ui \
     --pitch-keypoint-model runs/roboflow/football-pitch-detection.pt \
     --bev-smoothing
@@ -211,7 +216,7 @@ python3 run.py --video match.mp4 --no-ui \
 ```
 
 模型直接输出 Team A / Team B / 裁判 / 球，不需要 K-Means 颜色聚类。
-> 该权重为作者自训练，尚未公开托管；需先按 `scripts/train_module3b.sh` 训练，或等待托管（见「下载模型权重」）。
+> 该权重为作者自训练，由 `./scripts/download_models.sh` 从 GitHub Releases 下载。
 
 </details>
 
@@ -349,7 +354,7 @@ python3 run.py --video match.mp4 \
     --player-class-id 0 --ball-class-id 1 --referee-class-id 2
 ```
 
-> 该权重为作者自训练，尚未公开托管；需先按 `scripts/train_module1.sh` 训练，或等待托管。
+> 该权重为作者自训练，由 `./scripts/download_models.sh` 从 GitHub Releases 下载。
 
 ### Module 2 — DeepSORT + Re-ID
 
@@ -470,10 +475,12 @@ football_log/
 ├── data/                      # 数据集转换工具
 └── eval/                      # 检测/跟踪/投影评估
 scripts/
-├── train_module1.sh           # Module 1 训练
-├── train_module3b.sh          # Module 3B 训练
-├── download_models.sh         # 模型权重下载
-└── prepare_yolo_dataset.py    # 数据集准备
+├── train_module1.sh                # Module 1 训练
+├── train_module3b.sh               # Module 3B 训练
+├── download_models.sh              # 模型权重下载
+├── download_soccernet_tracking.sh  # SoccerNet Tracking 数据下载
+├── make_demo_gif.sh                # demo GIF 生成
+└── prepare_yolo_dataset.py         # 数据集准备
 tests/                         # 单元测试 + 端到端测试
 ```
 
